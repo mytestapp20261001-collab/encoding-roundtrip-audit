@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check this standalone release's unchanged source and documentation packaging."""
+"""Check the preserved release and its documented README correction."""
 import ast
 import hashlib
 import json
@@ -13,11 +13,31 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     record = json.loads((ROOT / 'docs/MIGRATION.json').read_text(encoding='utf-8'))
     errors = []
+    try:
+        receipt_path = ROOT / 'docs/MAINTENANCE_2026-12-20.json'
+        if receipt_path.is_symlink():
+            raise ValueError('receipt must not be a symlink')
+        receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+        baseline = [entry['sha256'] for entry in record['preserved_files']
+                    if entry['path'] == 'README.md']
+        if (type(receipt['schema_version']) is not int or receipt['schema_version'] != 1
+                or type(receipt['repository_id']) is not int or receipt['repository_id'] != 1412933432
+                or receipt['base_commit'] != '894070f98af2572b21f4c875b5a862ee5a4f9f06'
+                or receipt['path'] != 'README.md' or baseline != [receipt['original_sha256']]
+                or not re.fullmatch(r'[0-9a-f]{64}', receipt['current_sha256'])
+                or receipt['current_sha256'] == receipt['original_sha256']
+                or not isinstance(receipt['reason'], str) or not receipt['reason'].strip()):
+            raise ValueError('invalid maintenance receipt')
+    except (OSError, ValueError, TypeError, KeyError):
+        print(json.dumps({'tool': record['slug'], 'valid': False,
+                          'errors': ['invalid README maintenance receipt']}))
+        return 1
     for entry in record['preserved_files']:
         path = ROOT / entry['path']
+        expected = receipt['current_sha256'] if entry['path'] == 'README.md' else entry['sha256']
         if not path.is_file() or path.is_symlink():
             errors.append('missing or symlink: ' + entry['path'])
-        elif hashlib.sha256(path.read_bytes()).hexdigest() != entry['sha256']:
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             errors.append('changed preserved file: ' + entry['path'])
     for path in ROOT.rglob('*'):
         if '.git' in path.parts or '__pycache__' in path.parts or not path.is_file():
